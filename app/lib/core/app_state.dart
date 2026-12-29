@@ -184,6 +184,38 @@ class AppState extends ChangeNotifier {
     _dropdownDirty = false;
   }
 
+  // ---- value retention (opt-in via the JSON key `retainValue`) ----
+  final Map<int, dynamic> _retainedValues = {}; // control.id -> last submitted value
+
+  bool get _retainEnabled =>
+      forms.any((p) => p.controls.any((c) => c.retainValue));
+
+  /// Call right after a record is submitted: remember the values of controls
+  /// flagged `retainValue` so the next fresh capture can pre-fill them.
+  void saveRetainedValues(Map<int, dynamic> answers) {
+    if (!_retainEnabled) return;
+    for (final page in forms) {
+      for (final c in page.controls) {
+        if (c.retainValue && answers.containsKey(c.id)) {
+          _retainedValues[c.id] = answers[c.id];
+        }
+      }
+    }
+  }
+
+  /// Pre-fill a fresh capture's answers for controls flagged `retainValue` from
+  /// the last submitted record. Call only for a new capture (not a resume).
+  void seedRetainedValues(Map<int, dynamic> answers) {
+    if (_retainedValues.isEmpty) return;
+    for (final page in forms) {
+      for (final c in page.controls) {
+        if (c.retainValue && _retainedValues.containsKey(c.id)) {
+          answers[c.id] = _retainedValues[c.id];
+        }
+      }
+    }
+  }
+
   /// The signed-in team/installer name saved at login (shown in the header).
   Future<String?> teamName() => auth.clientName();
 
