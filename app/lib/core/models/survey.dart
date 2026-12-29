@@ -295,6 +295,11 @@ class Control {
   /// captured photo before it is saved; the marks are burned into the image.
   final bool imageMark;
 
+  /// When true (JSON `"retainValue": 1`), this control keeps its last submitted
+  /// value pre-filled in the next capture (see AppState.saveRetainedValues /
+  /// seedRetainedValues). Best for simple fields (text / number / single value).
+  final bool retainValue;
+
   /// Computed area display config (`areaCalc`): shows width * height.
   final AreaCalc? areaCalc;
 
@@ -330,6 +335,7 @@ class Control {
     this.showMapIcon = false,
     this.nearbyTownsCount = 0,
     this.imageMark = false,
+    this.retainValue = false,
     this.areaCalc,
     this.min,
     this.max,
@@ -498,6 +504,7 @@ class Control {
       showMapIcon: _flag(j['showMapIcon']),
       nearbyTownsCount: _nearbyCount(j['showNearbyTowns']),
       imageMark: _flag(j['image_mark'] ?? j['imageMark']),
+      retainValue: _flag(j['retainValue'] ?? j['retain_value']),
       areaCalc: AreaCalc.fromJson(j['areaCalc']),
       min: j['min'] as num?,
       max: j['max'] as num?,

@@ -39,6 +39,7 @@ class _SummaryScreenState extends State<SummaryScreen> {
     }
     app.sync.syncNow(); // fire-and-forget; stays queued offline
     app.markDropdownDirtyAfterSubmit(); // refresh dependent dropdown on next capture (is_refresh)
+    app.saveRetainedValues(widget.controller.answers); // keep `retainValue` fields for the next capture
 
     if (!mounted) return;
     showDialog(

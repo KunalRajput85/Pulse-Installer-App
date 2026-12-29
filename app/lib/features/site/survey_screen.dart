@@ -43,6 +43,10 @@ class _SurveyScreenState extends State<SurveyScreen> {
       // gate runs; the gate then re-verifies location and lands on the restored
       // page.
       _controller.restore(widget.resume!);
+    } else {
+      // Fresh capture: pre-fill controls flagged `retainValue` with their value
+      // from the last submitted record.
+      app.seedRetainedValues(_controller.answers);
     }
     _runGate();
   }
