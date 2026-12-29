@@ -32,6 +32,11 @@ class _SummaryScreenState extends State<SummaryScreen> {
     }
 
     await app.store.saveResponse(response.copyWith(status: SyncStatus.queued));
+    // If this capture was resumed from a held site, it is now submitted — drop
+    // it from the hold list so it no longer appears there.
+    if (widget.controller.heldId != null) {
+      await app.holdStore.remove(widget.controller.heldId!);
+    }
     app.sync.syncNow(); // fire-and-forget; stays queued offline
     app.markDropdownDirtyAfterSubmit(); // refresh dependent dropdown on next capture (is_refresh)
 

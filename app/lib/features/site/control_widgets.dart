@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../../core/models/offline_dropdown.dart';
 import '../../core/models/survey.dart';
@@ -104,6 +106,9 @@ class ControlWidget extends StatelessWidget {
   }
 
   Widget _buildBody(BuildContext context) {
+    if (control.areaCalc != null) {
+      return _areaCalc();
+    }
     switch (control.opType) {
       case OpType.label:
         return _label();
@@ -220,6 +225,86 @@ class ControlWidget extends StatelessWidget {
       decoration: const InputDecoration(isDense: true),
       onChanged: (val) => controller.setAnswer(control.id, val),
     );
+  }
+
+  /// Live "Total <unit>" computed from two sibling number inputs (width*height).
+  Widget _areaCalc() {
+    final ac = control.areaCalc!;
+    const stride = 100000; // control-id namespacing stride (pageId * stride)
+    final pageId = control.id ~/ stride;
+    double? w;
+    double? h;
+    if (ac.isGrid) {
+      final gm = controller.answers[pageId * stride + ac.gridId!];
+      w = _gridCell(gm, ac.row, ac.widthCol!);
+      h = _gridCell(gm, ac.row, ac.heightCol!);
+    } else {
+      w = _numAnswer(pageId * stride + ac.widthId!);
+      h = _numAnswer(pageId * stride + ac.heightId!);
+    }
+    final total = (w != null && h != null) ? (w * h) : null;
+    final title = (ac.label != null && ac.label!.isNotEmpty)
+        ? ac.label!
+        : 'Total ${ac.unit}';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6EE),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFBFE0BC)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.straighten, size: 18, color: Color(0xFF2E7D32)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(title,
+                style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: Brand.inkNavy)),
+          ),
+          Text(
+            total == null
+                ? 'Enter width & height'
+                : '${total.toStringAsFixed(ac.decimals)} ${ac.unit}',
+            style: TextStyle(
+              fontSize: total == null ? 12.5 : 15,
+              fontWeight: FontWeight.w800,
+              color: total == null ? Brand.mutedInk : const Color(0xFF2E7D32),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  double? _numAnswer(int id) {
+    final a = controller.answers[id];
+    if (a == null) return null;
+    final str = a.toString().trim();
+    if (str.isEmpty) return null;
+    return double.tryParse(str);
+  }
+
+  /// Reads a numeric grid cell (answer Map keyed "row|col"). When [row] is null,
+  /// the first key ending in "|col" is used.
+  double? _gridCell(dynamic map, String? row, String col) {
+    if (map is! Map) return null;
+    String key;
+    if (row != null && row.isNotEmpty) {
+      key = '$row|$col';
+    } else {
+      key = map.keys
+          .map((e) => e.toString())
+          .firstWhere((k) => k.endsWith('|$col'), orElse: () => '');
+    }
+    if (key.isEmpty) return null;
+    final raw = map[key];
+    if (raw == null) return null;
+    final str = raw.toString().trim();
+    if (str.isEmpty) return null;
+    return double.tryParse(str);
   }
 
   Widget _dropdown(BuildContext context) {
@@ -757,6 +842,12 @@ class PhotoGridCard extends StatelessWidget {
 /// `options`) until a leaf is reached. The selected chain of labels is stored
 /// as the control's answer (a `List<String>`), which the submission payload
 /// emits as `ansMultiChoice`.
+class _NearTown {
+  final String label;
+  final double meters;
+  const _NearTown(this.label, this.meters);
+}
+
 class DependentDropdownField extends StatefulWidget {
   final Control control;
   final SurveyController controller;
@@ -868,6 +959,145 @@ class _DependentDropdownFieldState extends State<DependentDropdownField> {
     return atLevel ?? deepest;
   }
 
+  /// The deepest selected node that carries geo (lt/lg) — drives the map button
+  /// and the nearby-towns list.
+  DropdownNode? _selectedGeoNode(List<DropdownNode> roots) {
+    DropdownNode? deepest;
+    var current = roots;
+    for (final label in _chain) {
+      final n = _find(current, label);
+      if (n == null) break;
+      if (n.details != null && n.details!.hasGeo) deepest = n;
+      current = n.selectableOptions;
+    }
+    return deepest;
+  }
+
+  void _collectGeoNodes(List<DropdownNode> nodes, List<DropdownNode> out) {
+    for (final n in nodes) {
+      if (n.details != null && n.details!.hasGeo) out.add(n);
+      if (n.options.isNotEmpty) _collectGeoNodes(n.options, out);
+    }
+  }
+
+  /// The [count] nearest towns to [selected] by straight-line distance.
+  List<_NearTown> _nearbyTowns(
+      List<DropdownNode> roots, DropdownNode selected, int count) {
+    final sLat = selected.details!.lat!;
+    final sLng = selected.details!.lng!;
+    final all = <DropdownNode>[];
+    _collectGeoNodes(roots, all);
+    final out = <_NearTown>[];
+    for (final n in all) {
+      if (identical(n, selected)) continue;
+      final d = Geolocator.distanceBetween(
+          sLat, sLng, n.details!.lat!, n.details!.lng!);
+      out.add(_NearTown(n.label, d));
+    }
+    out.sort((a, b) => a.meters.compareTo(b.meters));
+    return out.take(count).toList();
+  }
+
+  String _fmtDist(double m) {
+    if (m < 1000) return '${m.round()} m';
+    final km = m / 1000;
+    return '${km.toStringAsFixed(km < 10 ? 1 : 0)} km';
+  }
+
+  Widget _nearbyCard(List<_NearTown> towns) {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF2F7FF),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFD7E3F4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.near_me_outlined, size: 16, color: Brand.royalBlue),
+              SizedBox(width: 6),
+              Text('Nearby towns',
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: Brand.inkNavy)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (final t in towns)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                      child: Text(t.label,
+                          style: const TextStyle(
+                              fontSize: 13, color: Brand.inkNavy))),
+                  Text(_fmtDist(t.meters),
+                      style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Brand.royalBlue)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Opens Google Maps with driving directions (a route) to [lat],[lng].
+  Future<void> _openMap(double lat, double lng) async {
+    final uri = Uri.parse(
+        'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=driving');
+    bool ok = false;
+    try {
+      ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open Google Maps')),
+      );
+    }
+  }
+
+  Widget _mapButton(double lat, double lng) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: InkWell(
+        onTap: () => _openMap(lat, lng),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: const Color(0xFFE9F2FF),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Brand.royalBlue),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.map_outlined, size: 18, color: Brand.royalBlue),
+              SizedBox(width: 6),
+              Text('View route on Map',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Brand.royalBlue)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -916,14 +1146,34 @@ class _DependentDropdownFieldState extends State<DependentDropdownField> {
     final chain = _chain;
     final levels = _levels(roots);
     final details = _detailsToShow(roots);
+    // A geo-bearing selected option drives the map button and nearby towns.
+    final selNode = _selectedGeoNode(roots);
+    final geo = selNode?.details;
+    final showMap =
+        geo != null && (widget.control.showMapIcon || geo.showMapIcon);
+    final nearbyCount = geo == null
+        ? 0
+        : (widget.control.nearbyTownsCount > 0
+            ? widget.control.nearbyTownsCount
+            : geo.nearbyTownsCount);
+    final nearby = (nearbyCount > 0 && selNode != null)
+        ? _nearbyTowns(roots, selNode, nearbyCount)
+        : const <_NearTown>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (var li = 0; li < levels.length; li++)
           Padding(
             padding: EdgeInsets.only(top: li == 0 ? 0 : 8),
-            child: _levelDropdown(li, levels[li], chain),
+            child: widget.control.searchLevels.contains(li + 1)
+                ? _searchableLevel(li, levels[li], chain)
+                : _levelDropdown(li, levels[li], chain),
           ),
+        if (showMap) ...[
+          const SizedBox(height: 10),
+          _mapButton(geo!.lat!, geo.lng!),
+        ],
+        if (nearby.isNotEmpty) _nearbyCard(nearby),
         if (details != null) ...[
           const SizedBox(height: 12),
           DropdownDetailsCard(details: details),
@@ -977,6 +1227,139 @@ class _DependentDropdownFieldState extends State<DependentDropdownField> {
         ),
       ],
     );
+  }
+
+  /// A cascade level rendered as a searchable picker (for long option lists).
+  /// Enabled per level via the control's JSON `searchLevels`.
+  Widget _searchableLevel(
+      int level, List<DropdownNode> options, List<String> chain) {
+    final selected = level < chain.length ? chain[level] : null;
+    final labels = options.map((n) => n.label).toSet();
+    final value =
+        (selected != null && labels.contains(selected)) ? selected : null;
+    final hint = widget.control.dependentErrAt(level, widget.lang);
+    final levelLabel = widget.control.dependentLabelAt(level, widget.lang);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (levelLabel.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 3, left: 2),
+            child: Text(levelLabel.toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  letterSpacing: 0.4,
+                  fontWeight: FontWeight.w700,
+                  color: Brand.mutedInk,
+                )),
+          ),
+        InkWell(
+          onTap: () => _openSearchPicker(level, options, value),
+          borderRadius: BorderRadius.circular(8),
+          child: InputDecorator(
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding:
+                  EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              suffixIcon:
+                  Icon(Icons.search, color: Brand.royalBlue, size: 20),
+            ),
+            child: Text(
+              value ?? (hint.isNotEmpty ? hint : 'Search & select...'),
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color:
+                    value == null ? const Color(0xFF9AA6B8) : Brand.inkNavy,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Bottom-sheet search picker for a cascade level: a search box over the
+  /// level's options; tapping a result selects it (same as the dropdown).
+  Future<void> _openSearchPicker(
+      int level, List<DropdownNode> options, String? current) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) {
+        var query = '';
+        return StatefulBuilder(
+          builder: (ctx, setSheet) {
+            final q = query.trim().toLowerCase();
+            final filtered = q.isEmpty
+                ? options
+                : options
+                    .where((n) => n.label.toLowerCase().contains(q))
+                    .toList();
+            return Padding(
+              padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.72,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 10),
+                    Container(
+                      width: 42,
+                      height: 4,
+                      decoration: BoxDecoration(
+                          color: const Color(0xFFD7DEE8),
+                          borderRadius: BorderRadius.circular(4)),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                      child: TextField(
+                        autofocus: true,
+                        onChanged: (v) => setSheet(() => query = v),
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.search),
+                          hintText: 'Search...',
+                          isDense: true,
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? const Center(
+                              child: Text('No matches',
+                                  style: TextStyle(color: Brand.mutedInk)))
+                          : ListView.builder(
+                              itemCount: filtered.length,
+                              itemBuilder: (_, i) {
+                                final n = filtered[i];
+                                final sel = n.label == current;
+                                return ListTile(
+                                  dense: true,
+                                  title: Text(n.label),
+                                  trailing: sel
+                                      ? const Icon(Icons.check,
+                                          color: Brand.royalBlue, size: 20)
+                                      : null,
+                                  onTap: () => Navigator.pop(ctx, n.label),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (picked != null) _onSelect(level, picked);
   }
 }
 

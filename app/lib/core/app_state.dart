@@ -3,11 +3,13 @@ import 'package:flutter/widgets.dart';
 
 import 'localization/app_strings.dart';
 import 'models/app_config.dart';
+import 'models/held_site.dart';
 import 'models/rework_site.dart';
 import 'models/survey.dart';
 import 'services/api_service.dart';
 import 'services/auth_service.dart';
 import 'services/device_service.dart';
+import 'services/hold_store.dart';
 import 'services/local_store.dart';
 import 'services/location_service.dart';
 import 'services/offline_dropdown_service.dart';
@@ -24,6 +26,7 @@ class AppState extends ChangeNotifier {
   late final LocalStore store;
   late final SyncService sync;
   late final OfflineDropdownService offlineDropdown;
+  late final HoldStore holdStore;
 
   AppStrings? _strings;
   bool _ready = false;
@@ -34,6 +37,23 @@ class AppState extends ChangeNotifier {
   AppConfig get appConfig => config.appConfig;
   List<SurveyPage> get forms => config.bundle.forms;
 
+  /// Whether the Hold-Site feature is enabled for this team (JSON key
+  /// `featureConfig.holdSite.active == 1`).
+  bool get holdSiteEnabled => appConfig.features.holdSite;
+
+  /// Opaque per-user key that owns held sites on this device (sha256 of the
+  /// login credential). Empty when not logged in.
+  Future<String> holdOwner() => auth.userKey();
+
+  /// Held sites belonging to the currently signed-in installer only (never
+  /// another user's), newest first.
+  Future<List<HeldSite>> heldSites() async =>
+      holdStore.allForOwner(await holdOwner());
+
+  /// Count of held sites for the current installer (used to block logout).
+  Future<int> heldSiteCount() async =>
+      holdStore.countForOwner(await holdOwner());
+
   AppState() {
     api = ApiService();
     device = DeviceService();
@@ -43,6 +63,7 @@ class AppState extends ChangeNotifier {
     store = LocalStore();
     sync = SyncService(api, store);
     offlineDropdown = OfflineDropdownService(api);
+    holdStore = HoldStore();
     // Retry uploading the outbox whenever the app comes back to the foreground.
     WidgetsBinding.instance.addObserver(_ResumeObserver(() => sync.syncNow()));
   }
@@ -83,6 +104,9 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       }
     }
+    // A different installer logging in on this device must not inherit the
+    // previous user's held sites — drop any that aren't theirs.
+    await holdStore.keepOnlyOwner(await holdOwner());
     // Pre-warm the cascading-dropdown tree (cached to disk for offline use).
     offlineDropdown.ensureLoaded();
     sync.start(); // always run — guarantees queued data uploads

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/app_state.dart';
+import '../../core/models/held_site.dart';
 import '../../core/models/models.dart';
 import '../../core/models/offline_dropdown.dart';
 import '../../core/models/survey.dart';
@@ -27,6 +28,23 @@ class SurveyController extends ChangeNotifier {
   final Map<int, String?> errors = {}; // controlId -> error text
   GpsReading? gps;
 
+  /// Non-null when this capture was resumed from (or has been saved as) a held
+  /// site. Lets re-holding update the same entry and lets submission remove it
+  /// from the hold list.
+  String? heldId;
+
+  /// Short human-readable code shown to the installer for this held site, so
+  /// multiple paused sites are easy to tell apart. Generated on first hold.
+  String? heldCode;
+
+  /// Shop/outlet name the installer last gave this held site (if any) — used to
+  /// pre-fill the Shop Name prompt when re-holding a resumed capture.
+  String? heldLabel;
+
+  /// Per-user key of the installer who owns this held capture (set on hold /
+  /// restore) so held sites stay scoped to the exact user.
+  String? owner;
+
   int _index = 0;
   final List<int> _history = [0];
 
@@ -40,7 +58,49 @@ class SurveyController extends ChangeNotifier {
   void setAnswer(int controlId, dynamic value) {
     answers[controlId] = value;
     errors.remove(controlId);
+    // A control that is now hidden by its `visibleWhen` condition must not keep
+    // a stale answer (it would still be submitted), so clear hidden controls.
+    _pruneHidden();
     notifyListeners();
+  }
+
+  /// Whether [c] should be shown, per its JSON `visibleWhen` condition. No
+  /// condition -> always visible; a misconfigured condition fails open so a bad
+  /// config never hides a question silently.
+  bool isVisible(Control c) {
+    final cond = c.visibleWhen;
+    if (cond == null) return true;
+    final page = pages.firstWhere(
+      (p) => p.controls.any((x) => identical(x, c)),
+      orElse: () => current,
+    );
+    Control? target;
+    for (final x in page.controls) {
+      if (x.wireId == cond.controlId) {
+        target = x;
+        break;
+      }
+    }
+    if (target == null) return true; // misconfigured -> fail open
+    final ans = answers[target.id];
+    final value = ans is List
+        ? (ans.isNotEmpty ? ans.last.toString() : null)
+        : ans?.toString();
+    return cond.matches(value);
+  }
+
+  /// Clears answers/photos/errors of every control currently hidden by a
+  /// `visibleWhen` condition, so a field the installer cannot see never submits.
+  void _pruneHidden() {
+    for (final page in pages) {
+      for (final c in page.controls) {
+        if (c.visibleWhen != null && !isVisible(c)) {
+          answers.remove(c.id);
+          errors.remove(c.id);
+          photos.remove(c.id);
+        }
+      }
+    }
   }
 
   void addPhoto(int controlId, CapturedPhoto photo, {bool allowMultiple = false}) {
@@ -67,6 +127,10 @@ class SurveyController extends ChangeNotifier {
     var ok = true;
     for (final c in current.controls) {
       if (c.opType == OpType.label) continue;
+      if (!isVisible(c)) {
+        errors.remove(c.id);
+        continue;
+      }
       String? err;
       if (c.opType == OpType.dependentDropdown) {
         err = _validateDependent(c);
@@ -179,6 +243,8 @@ class SurveyController extends ChangeNotifier {
   /// Computes the next page index honouring skip logic (optype 1/2) on the
   /// current page, or null if this is the terminal page.
   int? _nextIndex() {
+    // A page flagged `"end": 1` terminates the survey (Submit) after itself.
+    if (current.end) return null;
     // Skip logic: if a radio/checkbox on this page sets skipFlag, jump to the
     // mapped page id for the selected option.
     for (final c in current.controls) {
@@ -239,6 +305,77 @@ class SurveyController extends ChangeNotifier {
     return null;
   }
 
+  /// A short human-readable label for this capture, used in the Hold list.
+  /// Prefers the deepest level of a cascading location dropdown (usually the
+  /// site/shop name); otherwise the first non-empty text answer; otherwise a
+  /// generic label.
+  String siteLabel() {
+    for (final page in pages) {
+      for (final c in page.controls) {
+        if (c.opType != OpType.dependentDropdown) continue;
+        final chain =
+            (answers[c.id] as List?)?.map((e) => e.toString()).toList();
+        if (chain != null && chain.isNotEmpty) return chain.last;
+      }
+    }
+    for (final page in pages) {
+      for (final c in page.controls) {
+        final a = answers[c.id];
+        if (a is String && a.trim().isNotEmpty) return a.trim();
+      }
+    }
+    return 'Held site';
+  }
+
+  /// Snapshots the current capture so it can be paused and resumed later.
+  /// Reuses [heldId] when this capture was itself resumed from a held site, so
+  /// re-holding updates the same entry instead of creating a duplicate.
+  HeldSite toHeldSite({String owner = '', String? shopName}) {
+    heldId ??= const Uuid().v4();
+    heldCode ??= HeldSite.codeFromId(heldId!);
+    final o = owner.isNotEmpty ? owner : (this.owner ?? '');
+    this.owner = o;
+    final name = (shopName != null && shopName.trim().isNotEmpty)
+        ? shopName.trim()
+        : siteLabel();
+    heldLabel = name;
+    return HeldSite(
+      id: heldId!,
+      code: heldCode!,
+      owner: o,
+      label: name,
+      heldAt: DateTime.now(),
+      pageIndex: _index,
+      history: List<int>.from(_history),
+      answers: Map<int, dynamic>.from(answers),
+      photos: {
+        for (final e in photos.entries) e.key: List<CapturedPhoto>.from(e.value),
+      },
+    );
+  }
+
+  /// Restores a previously held capture so the installer continues exactly
+  /// where they stopped: same page, history, answers and photos.
+  void restore(HeldSite site) {
+    heldId = site.id;
+    heldCode = site.code;
+    heldLabel = site.label;
+    owner = site.owner;
+    _index = pages.isEmpty
+        ? 0
+        : site.pageIndex.clamp(0, pages.length - 1);
+    _history
+      ..clear()
+      ..addAll(site.history.isEmpty ? [_index] : site.history);
+    answers
+      ..clear()
+      ..addAll(site.answers);
+    photos.clear();
+    site.photos.forEach((k, v) => photos[k] = List<CapturedPhoto>.from(v));
+    errors.clear();
+    notifyListeners();
+  }
+
   bool next() {
     if (!validateCurrent()) return false;
     final n = _nextIndex();
@@ -263,6 +400,7 @@ class SurveyController extends ChangeNotifier {
     for (final page in pages) {
       for (final c in page.controls) {
         if (c.opType == OpType.label) continue;
+        if (!isVisible(c)) continue;
         final a = answers[c.id];
         if (a == null) continue;
         if (c.opType == OpType.imageUpload) {
@@ -287,6 +425,7 @@ class SurveyController extends ChangeNotifier {
     for (final page in pages) {
       for (final c in page.controls) {
         if (c.opType == OpType.label) continue;
+        if (!isVisible(c)) continue;
         if (_isPhotoType(c.opType)) continue; // never show images in the review
 
         final question = c.labelFor(lang);
@@ -368,6 +507,7 @@ class SurveyController extends ChangeNotifier {
       final quesList = <Map<String, dynamic>>[];
       for (final c in page.controls) {
         if (c.opType == OpType.label) continue;
+        if (!isVisible(c)) continue;
         quesList.addAll(_questionEntries(c, lang));
       }
       if (quesList.isNotEmpty) {

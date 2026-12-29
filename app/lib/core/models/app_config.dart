@@ -209,6 +209,7 @@ class FeatureConfig {
   final double maxAccuracyMeters;
   final bool blockMockLocation;
   final bool blockRootedDevice;
+  final bool holdSite;
 
   const FeatureConfig({
     required this.liveCameraOnly,
@@ -218,6 +219,7 @@ class FeatureConfig {
     required this.maxAccuracyMeters,
     required this.blockMockLocation,
     required this.blockRootedDevice,
+    required this.holdSite,
   });
 
   static bool _on(dynamic node) {
@@ -235,6 +237,7 @@ class FeatureConfig {
       maxAccuracyMeters: (gps['maxAccuracyMeters'] as num?)?.toDouble() ?? 30,
       blockMockLocation: (gps['blockMockLocation'] as num?)?.toInt() == 1,
       blockRootedDevice: (gps['blockRootedDevice'] as num?)?.toInt() == 1,
+      holdSite: _on(j['holdSite']),
     );
   }
 }

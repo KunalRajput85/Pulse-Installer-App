@@ -104,7 +104,110 @@ class Validations {
   }
 }
 
+/// JSON-driven conditional visibility for a control. The control is shown only
+/// when another control on the SAME page has a matching answer. Configure it in
+/// the control's JSON:
+///
+/// ```json
+/// "visibleWhen": { "controlId": 2, "equals": "Shutter" }
+/// "visibleWhen": { "controlId": 2, "in": ["Shutter", "Kiosk"] }
+/// ```
+///
+/// `controlId` is the id (as written in the JSON) of the controlling control;
+/// this control appears when that control's selected value is one of the listed
+/// values. A missing/invalid condition fails open (the control stays visible).
+class VisibleWhen {
+  final int controlId; // wireId of the controlling control (same page)
+  final List<String> values; // show when the controlling answer is one of these
+
+  const VisibleWhen({required this.controlId, required this.values});
+
+  bool matches(String? answer) {
+    if (answer == null || answer.trim().isEmpty) return false;
+    final a = answer.trim();
+    return values.any((v) => v.trim() == a);
+  }
+
+  static VisibleWhen? fromJson(dynamic v) {
+    if (v is! Map) return null;
+    final idRaw = v['controlId'] ?? v['control_id'] ?? v['id'] ?? v['dependsOn'];
+    final id = (idRaw is num) ? idRaw.toInt() : int.tryParse('${idRaw ?? ''}');
+    if (id == null) return null;
+    final vals = <String>[];
+    final eq = v['equals'] ?? v['value'] ?? v['eq'];
+    if (eq != null) vals.add(eq.toString());
+    final inList = v['in'] ?? v['values'] ?? v['oneOf'];
+    if (inList is List) {
+      vals.addAll(inList.map((e) => e.toString()));
+    } else if (inList is String) {
+      vals.addAll(
+          inList.split(';').map((e) => e.trim()).where((e) => e.isNotEmpty));
+    }
+    if (vals.isEmpty) return null;
+    return VisibleWhen(controlId: id, values: vals);
+  }
+}
+
 /// A single form control on a survey page.
+/// Config for a computed "area" display control (`areaCalc`): shows
+/// width * height. Two source shapes are supported:
+///  - PAIR : two separate number inputs, by their JSON ids
+///           `{ "widthId": 2, "heightId": 3 }`
+///  - GRID : two cells of ONE grid control (optype 13), by column (and
+///           optional row) name
+///           `{ "gridId": 3, "widthCol": "Width", "heightCol": "Height",
+///              "row": "Size" }`
+class AreaCalc {
+  final int? widthId;   // PAIR: width input control id
+  final int? heightId;  // PAIR: height input control id
+  final int? gridId;    // GRID: the grid control id
+  final String? widthCol;
+  final String? heightCol;
+  final String? row;    // GRID: optional row name (else first matching row)
+  final String unit;
+  final int decimals;
+  final String? label;
+
+  const AreaCalc({
+    this.widthId,
+    this.heightId,
+    this.gridId,
+    this.widthCol,
+    this.heightCol,
+    this.row,
+    this.unit = 'Sq.ft',
+    this.decimals = 2,
+    this.label,
+  });
+
+  bool get isGrid =>
+      gridId != null && widthCol != null && heightCol != null;
+  bool get isPair => widthId != null && heightId != null;
+
+  static int? _toInt(dynamic v) {
+    if (v is num) return v.toInt();
+    if (v is String) return int.tryParse(v.trim());
+    return null;
+  }
+
+  static AreaCalc? fromJson(dynamic v) {
+    if (v is! Map) return null;
+    final j = Map<String, dynamic>.from(v);
+    final ac = AreaCalc(
+      widthId: _toInt(j['widthId']),
+      heightId: _toInt(j['heightId']),
+      gridId: _toInt(j['gridId'] ?? j['grid']),
+      widthCol: j['widthCol']?.toString(),
+      heightCol: j['heightCol']?.toString(),
+      row: j['row']?.toString(),
+      unit: (j['unit'] ?? 'Sq.ft').toString(),
+      decimals: _toInt(j['decimals']) ?? 2,
+      label: j['label']?.toString(),
+    );
+    return (ac.isGrid || ac.isPair) ? ac : null;
+  }
+}
+
 class Control {
   /// Globally-unique INTERNAL key, namespaced by the page id (see [fromJson]).
   /// Used to key the controller's answers/photos/errors maps. Control ids are
@@ -148,6 +251,9 @@ class Control {
 
   // Dependent dropdown
   final int? dependsOn; // control id this depends on
+
+  /// Optional JSON-driven conditional visibility (see [VisibleWhen]).
+  final VisibleWhen? visibleWhen;
   final String? dataUrl; // per-dropdown API url (Radar Phase 2)
 
   /// The offline-dropdown tree key this cascading dropdown reads from. This is
@@ -169,6 +275,28 @@ class Control {
   /// dropdown behaves as before (require to the leaf; show the deepest node's
   /// details).
   final int? showLevel;
+
+  /// Dependent dropdown only: 1-based cascade levels that show a searchable
+  /// picker instead of a plain dropdown. JSON: `"searchLevels": [2]` (array or
+  /// ";"-joined). Empty = no search on any level.
+  final List<int> searchLevels;
+
+  /// Dependent dropdown only: when true, show a "View route on Map" button once
+  /// a selected option carries geo (lt/lg) in its otherDetails — tapping it
+  /// opens Google Maps directions to that location. JSON: `"showMapIcon": true`.
+  final bool showMapIcon;
+
+  /// Dependent dropdown only: how many nearest towns to list under the selected
+  /// option (by lt/lg distance). JSON `"showNearbyTowns": true` (=2) or a number.
+  /// 0 = off.
+  final int nearbyTownsCount;
+
+  /// When true (JSON `"image_mark": 1`), the field user can draw / mark on a
+  /// captured photo before it is saved; the marks are burned into the image.
+  final bool imageMark;
+
+  /// Computed area display config (`areaCalc`): shows width * height.
+  final AreaCalc? areaCalc;
 
   // Numeric
   final num? min;
@@ -192,11 +320,17 @@ class Control {
     this.allowMultiple = false,
     this.subtype = 0,
     this.dependsOn,
+    this.visibleWhen,
     this.dataUrl,
     this.dependentKey,
     this.dependentLabels = const [],
     this.dependentErrMsgs = const [],
     this.showLevel,
+    this.searchLevels = const [],
+    this.showMapIcon = false,
+    this.nearbyTownsCount = 0,
+    this.imageMark = false,
+    this.areaCalc,
     this.min,
     this.max,
   });
@@ -218,6 +352,37 @@ class Control {
   /// Truthy check for JSON flag keys (1 / "1" / true / "true").
   static bool _flag(dynamic v) =>
       v == true || v == 1 || v == '1' || (v is String && v.toLowerCase() == 'true');
+
+  /// Parses `showNearbyTowns` into a count (true -> 2, a number -> itself).
+  static int _nearbyCount(dynamic v) {
+    if (v == true) return 2;
+    if (v is num) return v.toInt();
+    if (v is String) {
+      final t = v.trim().toLowerCase();
+      if (t == 'true') return 2;
+      final n = int.tryParse(t);
+      if (n != null) return n;
+    }
+    return 0;
+  }
+
+  /// Parses a list of positive ints from a JSON array or ";"-joined string.
+  static List<int> _intList(dynamic v) {
+    Iterable<String> parts;
+    if (v is List) {
+      parts = v.map((e) => e.toString());
+    } else if (v is String) {
+      parts = v.split(';');
+    } else {
+      return const [];
+    }
+    final out = <int>[];
+    for (final p in parts) {
+      final n = int.tryParse(p.trim());
+      if (n != null && n > 0) out.add(n);
+    }
+    return out;
+  }
 
   static List<String> _split(dynamic v) {
     // Accept BOTH a JSON array (["Height","Width"]) and a legacy ';'-joined
@@ -322,12 +487,18 @@ class Control {
       allowMultiple: (j['mul'] as num?)?.toInt() == 1,
       subtype: (j['subtype'] as num?)?.toInt() ?? 0,
       dependsOn: (j['dependsOn'] as num?)?.toInt(),
+      visibleWhen: VisibleWhen.fromJson(j['visibleWhen']),
       dataUrl: j['dataUrl'],
       dependentKey: (j['dependentDropdownKey'] ?? j['dependentKey'])?.toString(),
       dependentLabels: _labelList(j['dependentDropdownLabel']),
       dependentErrMsgs: _labelList(j['dependentDropdownErrMsg']),
       showLevel: _showLevel(
           j['showOtherDetailsLevel'] ?? j['showlevel'] ?? j['showLevel']),
+      searchLevels: _intList(j['searchLevels'] ?? j['dependentDropdownSearch']),
+      showMapIcon: _flag(j['showMapIcon']),
+      nearbyTownsCount: _nearbyCount(j['showNearbyTowns']),
+      imageMark: _flag(j['image_mark'] ?? j['imageMark']),
+      areaCalc: AreaCalc.fromJson(j['areaCalc']),
       min: j['min'] as num?,
       max: j['max'] as num?,
     );
@@ -342,7 +513,12 @@ class SurveyPage {
   final Map<String, String> titles;
   final List<Control> controls;
 
-  const SurveyPage({required this.id, required this.titles, required this.controls});
+  /// When true (JSON `"end": 1`), the survey ends after this page (Submit),
+  /// regardless of what pages follow in the array. Lets a branch terminate
+  /// without a trailing skip control.
+  final bool end;
+
+  const SurveyPage({required this.id, required this.titles, required this.controls, this.end = false});
 
   String titleFor(String lang) {
     return titles[lang] ??
@@ -358,6 +534,7 @@ class SurveyPage {
     return SurveyPage(
       id: pageId,
       titles: Control._labels(j['title']),
+      end: (j['end'] as num?)?.toInt() == 1,
       controls: (j['controls'] as List? ?? [])
           .map((c) =>
               Control.fromJson(Map<String, dynamic>.from(c), pageId: pageId))

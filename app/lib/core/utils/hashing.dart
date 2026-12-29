@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -10,4 +11,9 @@ class Hashing {
     final bytes = await File(path).readAsBytes();
     return sha256.convert(bytes).toString();
   }
+
+  /// SHA-256 of a string — used to derive a stable, opaque per-user key from
+  /// the login credential without storing the credential itself.
+  static String sha256OfString(String input) =>
+      sha256.convert(utf8.encode(input)).toString();
 }

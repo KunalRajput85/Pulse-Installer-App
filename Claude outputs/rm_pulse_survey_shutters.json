@@ -1,0 +1,193 @@
+{
+  "_comment": "RM Pulse — sample per-user survey JSON. Host this file and put its URL in the json_link (c_init_xml) column of the installer's row in tblcloud_auth_pin_angular. On login the app downloads this and renders forms, language and geofencing from it. To test the toggles: (1) GEOFENCING — set appConfig.geoConfig.active to 0 to turn OFF (installer never blocked), or 1 to turn ON and enforce the zones below. A shorthand also works: put \"geofencing\": true at the top level instead of a full geoConfig. (2) LANGUAGE — set appConfig.languageConfig.default to en/hi/mr/... and the form labels + page titles below switch to that language. Shorthand: \"language\": \"hi\" at the top level.",
+  "geofencing": false,
+  "language": "en",
+  "appConfig": {
+    "id": 1,
+    "version": 3,
+    "relDate": "2026-08-17",
+    "themeConfig": {
+      "headerBackgroundColor": "#1B5E9B",
+      "headerTextColor": "#FFFFFF",
+      "accentColor": "#00A878",
+      "dangerColor": "#D64545",
+      "formBackgroundColor": "#F5F7FA",
+      "formTextColor": "#0D3D6B"
+    },
+    "languageConfig": {
+      "default": "en",
+      "supported": [
+        "en",
+        "hi",
+        "mr"
+      ]
+    },
+    "featureConfig": {
+      "liveCameraOnly": {
+        "active": 1
+      },
+      "offlineSync": {
+        "active": 1
+      },
+      "deviceBinding": {
+        "active": 1
+      },
+      "gpsAuthenticity": {
+        "active": 1,
+        "maxAccuracyMeters": 250,
+        "blockMockLocation": 1,
+        "blockRootedDevice": 0
+      },
+      "holdSite": {
+        "active": 1
+      }
+    },
+    "geoConfig": {
+      "active": 0,
+      "enforcement": "block",
+      "defaultRadiusMeters": 250,
+      "trackDistance": 0
+    },
+    "apiUrls": {
+      "_comment": "OPTIONAL per-installer endpoint overrides. Omit any key to use the app's built-in default (auth.php / data.php / file.php / summary.php / get_offline_dropdown_options.php / jsonUpdate.php / promoter_verification.php). Values may be a path (resolved against API_BASE_URL) or a full https URL. login/OTP run before this JSON loads, so overriding them here only matters for later calls.",
+      "dataUploadUrl": "https://api.rmartsindia.com/mobile_services/api/data.php",
+      "fileUploadUrl": "https://api.rmartsindia.com/mobile_services/api/file.php",
+      "summaryUrl": "https://api.rmartsindia.com/mobile_services/api/summary.php",
+      "breakUrl": "https://api.rmartsindia.com/mobile_services/api/break.php",
+      "offlineDropdownUrl": "https://api.rmartsindia.com/mobile_services/api/get_offline_dropdown_options.php"
+    }
+  },
+  "strings": {
+    "en": {
+      "app_title": "RM Pulse Installer",
+      "start": "Start installation",
+      "next": "Next",
+      "back": "Back",
+      "submit": "Submit",
+      "summary_title": "Review",
+      "geofence_blocked": "You are outside the assigned work area.",
+      "mock_detected": "Fake / mock GPS location detected.",
+      "gps_poor": "GPS accuracy is too poor. Move to an open area and retry."
+    },
+    "hi": {
+      "app_title": "आर एम पल्स इंस्टॉलर",
+      "start": "इंस्टॉलेशन शुरू करें",
+      "next": "आगे",
+      "back": "पीछे",
+      "submit": "जमा करें",
+      "summary_title": "समीक्षा",
+      "geofence_blocked": "आप निर्धारित कार्य क्षेत्र के बाहर हैं।",
+      "mock_detected": "नकली / मॉक जीपीएस स्थान का पता चला।",
+      "gps_poor": "जीपीएस सटीकता बहुत कमज़ोर है। खुले स्थान पर जाकर पुनः प्रयास करें।"
+    },
+    "mr": {
+      "app_title": "आर एम पल्स इंस्टॉलर",
+      "start": "इंस्टॉलेशन सुरू करा",
+      "next": "पुढे",
+      "back": "मागे",
+      "submit": "सबमिट करा",
+      "summary_title": "पुनरावलोकन",
+      "geofence_blocked": "तुम्ही नेमून दिलेल्या कार्यक्षेत्राबाहेर आहात.",
+      "mock_detected": "बनावट / मॉक जीपीएस स्थान आढळले.",
+      "gps_poor": "जीपीएस अचूकता खूप कमी आहे. मोकळ्या जागी जाऊन पुन्हा प्रयत्न करा."
+    }
+  },
+  "appForms": [
+    {
+      "id": 1,
+      "title": {
+        "en": "Site details",
+        "hi": "साइट का विवरण",
+        "mr": "साइटचा तपशील"
+      },
+      "controls": [
+        {
+          "id": 1,
+          "label": "Area",
+          "optype": 23,
+          "is_refresh": 1,
+          "dependentDropdownLabel": [
+            "District",
+            "Town",
+            "Shop Code"
+          ],
+          "dependentDropdownErrMsg": [
+            "District is required",
+            "Town is required",
+            "Shop Code is required"
+          ],
+          "searchLevels": [
+            3
+          ],
+          "dependentDropdownKey": "testList",
+          "validations": {
+            "mn": 1
+          }
+        },
+        {
+          "id": 2,
+          "optype": 4,
+          "label": {
+            "en": "No of Shutters",
+            "hi": "शटरों की संख्या",
+            "mr": "शटरची संख्या"
+          },
+          "dtype": 1,
+          "validations": {
+            "mn": 1,
+            "len": "1-2"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": {
+        "en": "Photos",
+        "hi": "फ़ोटो",
+        "mr": "फोटो"
+      },
+      "controls": [
+        {
+          "id": 1,
+          "optype": 6,
+          "label": {
+            "en": "Before Picture",
+            "hi": "पहले की तस्वीर",
+            "mr": "आधीचा फोटो"
+          },
+          "cam_type": 2,
+          "validations": {
+            "mn": 1
+          }
+        },
+        {
+          "id": 2,
+          "optype": 6,
+          "label": {
+            "en": "After Picture",
+            "hi": "बाद की तस्वीर",
+            "mr": "नंतरचा फोटो"
+          },
+          "cam_type": 2,
+          "validations": {
+            "mn": 1
+          }
+        },
+        {
+          "id": 3,
+          "optype": 6,
+          "label": {
+            "en": "Complete Store Picture",
+            "hi": "पूरी दुकान की तस्वीर",
+            "mr": "संपूर्ण दुकानाचा फोटो"
+          },
+          "cam_type": 2,
+          "validations": {
+            "mn": 1
+          }
+        }
+      ]
+    }
+  ]
+}

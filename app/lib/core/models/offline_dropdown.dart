@@ -73,6 +73,14 @@ class NodeDetails {
   /// `allowed_distance_in_mtr`). Falls back to the config default when null.
   final double? radiusMeters;
 
+  /// When true, the dependent dropdown shows a "View route on Map" button for
+  /// this option (needs geo). Set per node via otherDetails `showMapIcon`.
+  final bool showMapIcon;
+
+  /// How many nearest towns to list under this option (otherDetails
+  /// `showNearbyTowns`: true -> 2, or a number). 0 = off.
+  final int nearbyTownsCount;
+
   const NodeDetails({
     this.info = const [],
     this.htmlText,
@@ -81,6 +89,8 @@ class NodeDetails {
     this.lat,
     this.lng,
     this.radiusMeters,
+    this.showMapIcon = false,
+    this.nearbyTownsCount = 0,
   });
 
   bool get hasGeo =>
@@ -97,6 +107,24 @@ class NodeDetails {
     if (v is num) return v.toDouble();
     if (v is String) return double.tryParse(v.trim());
     return null;
+  }
+
+  static bool _bool(dynamic v) =>
+      v == true ||
+      v == 1 ||
+      v == '1' ||
+      (v is String && v.trim().toLowerCase() == 'true');
+
+  static int _nearby(dynamic v) {
+    if (v == true) return 2;
+    if (v is num) return v.toInt();
+    if (v is String) {
+      final t = v.trim().toLowerCase();
+      if (t == 'true') return 2;
+      final n = int.tryParse(t);
+      if (n != null) return n;
+    }
+    return 0;
   }
 
   static NodeDetails? fromJson(dynamic v) {
@@ -128,6 +156,8 @@ class NodeDetails {
       lng: _toD(j['lg'] ?? j['lng'] ?? j['longitude']),
       radiusMeters:
           _toD(j['radius'] ?? j['allowed_distance_in_mtr'] ?? j['radiusMeters']),
+      showMapIcon: _bool(j['showMapIcon']),
+      nearbyTownsCount: _nearby(j['showNearbyTowns']),
     );
     return details.isEmpty ? null : details;
   }
