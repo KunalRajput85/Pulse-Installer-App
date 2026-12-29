@@ -1,5 +1,6 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../utils/hashing.dart';
 import 'api_service.dart';
 import 'device_service.dart';
 
@@ -67,6 +68,20 @@ class AuthService {
 
   Future<String?> jsonLink() => _storage.read(key: _kJsonLink);
   Future<String?> clientName() => _storage.read(key: _kClientName);
+
+  /// A stable, opaque per-user key derived from the login credential (the
+  /// Basic-auth token), NOT the display name — two installers can share a
+  /// client_name but never a credential. Used to scope held sites to the exact
+  /// user who created them. Empty when not logged in or unreadable.
+  Future<String> userKey() async {
+    try {
+      final t = await _storage.read(key: _kToken);
+      if (t == null || t.isEmpty) return '';
+      return Hashing.sha256OfString(t);
+    } catch (_) {
+      return '';
+    }
+  }
 
   /// The device profile that will be sent with login (for previewing/debug).
   Future<DeviceIdentity> deviceProfile() => _deviceService.read();

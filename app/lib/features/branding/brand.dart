@@ -310,10 +310,18 @@ class AuroraStepHeader extends StatelessWidget {
           children: [
             Container(
               width: double.infinity,
-              padding: EdgeInsets.only(bottom: showStepper ? 32 : 12),
+              padding: const EdgeInsets.only(bottom: 12),
               decoration: const BoxDecoration(
                 gradient: Brand.meshGradient,
-                borderRadius: BorderRadius.vertical(bottom: Radius.circular(26)),
+                // Straight (flat) bottom edge with a soft shadow for a cleaner,
+                // more professional header instead of a rounded bottom.
+                boxShadow: [
+                  BoxShadow(
+                    color: Color(0x1A0B1F3F),
+                    blurRadius: 10,
+                    offset: Offset(0, 3),
+                  ),
+                ],
               ),
               child: SafeArea(
                 bottom: false,
@@ -327,16 +335,21 @@ class AuroraStepHeader extends StatelessWidget {
                           if (showBack)
                             IconButton(
                               icon: const Icon(Icons.arrow_back,
-                                  color: Colors.white),
+                                  color: Colors.white, size: 22),
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                  minWidth: 40, minHeight: 40),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
                               onPressed: () => Navigator.of(context).maybePop(),
                             )
                           else
-                            const SizedBox(width: 10),
+                            const SizedBox(width: 12),
                           Expanded(
                             child: Text(kicker,
                                 style: const TextStyle(
                                   color: Colors.white,
-                                  fontSize: 16,
+                                  fontSize: 15,
                                   fontWeight: FontWeight.w700,
                                 )),
                           ),
@@ -348,18 +361,19 @@ class AuroraStepHeader extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('STEP $currentStep OF $totalSteps',
-                                style: TextStyle(
-                                  color: Colors.white.withOpacity(0.85),
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.5,
-                                )),
-                            const SizedBox(height: 1),
+                            if (showStepper)
+                              Text('Step $currentStep of $totalSteps',
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.85),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.3,
+                                  )),
+                            if (showStepper) const SizedBox(height: 2),
                             Text(title,
                                 style: const TextStyle(
                                   color: Colors.white,
-                                  fontSize: 21,
+                                  fontSize: 20,
                                   fontWeight: FontWeight.w800,
                                 )),
                           ],
@@ -370,84 +384,10 @@ class AuroraStepHeader extends StatelessWidget {
                 ),
               ),
             ),
-            if (showStepper)
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: -24,
-                child: _StepperCard(
-                  current: currentStep,
-                  total: totalSteps,
-                  labels: stepLabels,
-                ),
-              ),
           ],
         ),
-        SizedBox(height: showStepper ? 28 : 6),
+        const SizedBox(height: 6),
       ],
-    );
-  }
-}
-
-class _StepperCard extends StatelessWidget {
-  final int current;
-  final int total;
-  final List<String> labels;
-  const _StepperCard(
-      {required this.current, required this.total, this.labels = const []});
-
-  @override
-  Widget build(BuildContext context) {
-    final row = <Widget>[];
-    for (var i = 1; i <= total; i++) {
-      final done = i < current;
-      final active = i == current;
-      final on = done || active;
-      row.add(Container(
-        width: 28,
-        height: 28,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: on ? Brand.accentGradient : null,
-          color: on ? null : const Color(0xFFE1EAF6),
-        ),
-        alignment: Alignment.center,
-        child: done
-            ? const Icon(Icons.check, size: 15, color: Colors.white)
-            : Text('$i',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: active ? Colors.white : Brand.mutedInk,
-                )),
-      ));
-      if (i < total) {
-        row.add(Expanded(
-          child: Container(
-            height: 3,
-            margin: const EdgeInsets.symmetric(horizontal: 6),
-            decoration: BoxDecoration(
-              color: i < current ? Brand.indigo : const Color(0xFFE1EAF6),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ));
-      }
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: Brand.indigo.withOpacity(0.14),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Row(children: row),
     );
   }
 }

@@ -5,8 +5,10 @@ import '../../core/app_state.dart';
 import '../../core/models/rework_site.dart';
 import '../auth/login_screen.dart';
 import '../branding/brand.dart';
+import '../site/hold_sites_screen.dart';
 import '../site/survey_screen.dart';
 import 'upload_screen.dart';
+import '../../core/services/update_service.dart';
 
 /// Home / dashboard. Matches the client mockup: a branded blue header with the
 /// team name, a summary dashboard fed ONLY by the server's `summaryUrl`, an
@@ -52,6 +54,10 @@ class _HomeScreenState extends State<HomeScreen> {
     _summary = app.fetchSummary();
     app.teamName().then((n) {
       if (mounted && n != null && n.isNotEmpty) setState(() => _team = n);
+    });
+    // Check Google Play for a newer app version and prompt to update.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) UpdateService.checkForUpdate(context);
     });
   }
 
@@ -105,6 +111,23 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: Icons.play_arrow,
             onPressed: () => _startCapture(context),
           ),
+          if (app.holdSiteEnabled) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+                foregroundColor: Brand.indigo,
+                side: const BorderSide(color: Brand.fieldBorder),
+                shape:
+                    RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              icon: const Icon(Icons.bookmark_outline),
+              label: const Text('Saved Drafts'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const HoldSitesScreen()),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -315,6 +338,36 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
       return; // do NOT log out while data is pending
+    }
+
+    // Block logout while sites are on hold — same guard as unsynced uploads.
+    // Holds live on the device; logging out would strand them or expose them
+    // to the next user.
+    final held = await app.heldSiteCount();
+    if (!mounted) return;
+    if (held > 0) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Finish saved drafts first'),
+          content: Text(
+              'You have $held saved draft${held == 1 ? "" : "s"}. Resume and '
+              'submit them (or discard them) before logging out.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const HoldSitesScreen()));
+              },
+              child: const Text('Go to Saved Drafts'),
+            ),
+          ],
+        ),
+      );
+      return; // do NOT log out while sites are held
     }
 
     final ok = await showDialog<bool>(

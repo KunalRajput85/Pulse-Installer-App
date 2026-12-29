@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_state.dart';
+import '../../core/models/held_site.dart';
 import '../../core/models/models.dart';
 import '../../core/models/survey.dart';
 import '../../core/services/geofence_service.dart';
@@ -15,7 +16,10 @@ import 'survey_controller.dart';
 /// applies the geofence hard-block (RM Pulse Section 4 + geofencing). If the
 /// installer is outside every active zone the capture cannot proceed.
 class SurveyScreen extends StatefulWidget {
-  const SurveyScreen({super.key});
+  /// When non-null, the capture is resumed from this held site: the same page,
+  /// answers and already-captured photos are restored.
+  final HeldSite? resume;
+  const SurveyScreen({super.key, this.resume});
 
   @override
   State<SurveyScreen> createState() => _SurveyScreenState();
@@ -34,6 +38,12 @@ class _SurveyScreenState extends State<SurveyScreen> {
     super.initState();
     final app = context.read<AppState>();
     _controller = SurveyController(app: app, pages: app.forms);
+    if (widget.resume != null) {
+      // Restore the paused capture (page + answers + photos) before the GPS
+      // gate runs; the gate then re-verifies location and lands on the restored
+      // page.
+      _controller.restore(widget.resume!);
+    }
     _runGate();
   }
 
@@ -159,6 +169,37 @@ class _SurveyScreenState extends State<SurveyScreen> {
           title: page.titleFor(app.strings.lang),
           currentStep: _controller.index + 1,
           totalSteps: _controller.pages.length,
+          actions: [
+            if (app.holdSiteEnabled)
+              Container(
+                margin: const EdgeInsets.only(right: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.18),
+                  borderRadius: BorderRadius.circular(22),
+                  border:
+                      Border.all(color: Colors.white.withOpacity(0.38)),
+                ),
+                child: TextButton.icon(
+                  onPressed: _checking ? null : _hold,
+                  icon: const Icon(Icons.bookmark_add_outlined,
+                      color: Colors.white, size: 18),
+                  label: const Text('Save Draft',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800)),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    minimumSize: const Size(0, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22)),
+                  ),
+                ),
+              ),
+          ],
         ),
         Expanded(
           child: ListView(
@@ -281,6 +322,71 @@ class _SurveyScreenState extends State<SurveyScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  /// Puts the current site on hold: asks for the shop/outlet name, then saves
+  /// a snapshot of everything captured so far (page, answers, photos) under a
+  /// generated id and leaves the capture. The installer can resume it later
+  /// from the Hold Sites screen, exactly where they stopped.
+  Future<void> _hold() async {
+    final app = context.read<AppState>();
+
+    // Name the shop/outlet so multiple held sites are easy to tell apart.
+    // Field starts empty — the installer types the shop name themselves.
+    final shopName = await _askShopName();
+    if (shopName == null) return; // cancelled
+
+    final owner = await app.holdOwner();
+    final held = _controller.toHeldSite(owner: owner, shopName: shopName);
+    await app.holdStore.save(held);
+    if (!mounted) return;
+    _snack('Draft saved: "${held.label}"  (ID ${held.code}) — resume anytime from Saved Drafts.');
+    Navigator.of(context).pop();
+  }
+
+  /// Prompts for the shop / outlet name when putting a site on hold, pre-filled
+  /// with the auto-detected name. Returns the entered name, or null if the
+  /// installer cancels (hold aborted).
+  Future<String?> _askShopName() async {
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Save as draft'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                'Enter the shop / outlet name so you can recognise this site '
+                'when you resume it later.',
+                style: TextStyle(fontSize: 13)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Shop Name',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, null),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+              child: const Text('Save Draft')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return name;
+  }
+
   void _showAuthBlock(String message, List<String> failed) {
     showDialog<void>(
       context: context,
@@ -380,6 +486,8 @@ class _SurveyScreenState extends State<SurveyScreen> {
     }
 
     for (final c in page.controls) {
+      // Skip controls hidden by their JSON `visibleWhen` condition.
+      if (!_controller.isVisible(c)) continue;
       if (_isPhoto(c.opType)) {
         buffer.add(c);
         photoNo++;
